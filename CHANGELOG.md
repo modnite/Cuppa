@@ -105,6 +105,14 @@ Notable changes to Cuppa, newest first. Loosely follows
 - The "Connect a device" how-to on the Dashboard (the macOS/iOS/Android steps).
 
 ### Fixed
+- **Printers are published through the host's Avahi again, without D-Bus.** On
+  the office NAS the host refused Cuppa's publish requests ("Failed to create
+  entry group: Not permitted"), so Cuppa fell back to its own responder, which
+  Android and Windows did not reliably pick up. Cuppa now writes one
+  `cuppa-*.service` file per shared printer into the host's
+  `/etc/avahi/services` (mounted into the container) and the host's own Avahi
+  publishes them. Only `cuppa-*` files are ever written or removed. Stopping
+  Cuppa removes them.
 - When Cuppa's own responder advertises on a host that runs Avahi, it now uses
   the **host's own mDNS name** as its SRV target and leaves the A record to
   Avahi. Some clients — Android's print service among them — fail to resolve the

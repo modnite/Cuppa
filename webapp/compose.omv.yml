@@ -42,6 +42,10 @@ services:
       # Bonjour discovery (`ippfind`) work instead of failing on every scan, and
       # it is what Cuppa's printers are published through on such a host.
       - /run/avahi-daemon:/host-avahi
+      # The host's Avahi static-service directory. Cuppa writes one cuppa-*.service
+      # file per shared printer here, and the host's own Avahi publishes them.
+      # This is the route that works when the host refuses D-Bus publishing.
+      - /etc/avahi/services:/host-avahi-services
       # USB printers plugged into the NAS (thermal label printers and USB IPP
       # printers). On a few firmwares this still needs `privileged: true`.
       - /dev/bus/usb:/dev/bus/usb

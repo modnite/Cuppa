@@ -44,6 +44,12 @@ export const ENV = {
    * Android's print service among them, fail to resolve.
    */
   hostMdnsName: process.env.CUPPA_HOST_MDNS_NAME ?? "",
+  /**
+   * Where the host's Avahi reads static service files (mounted from the host's
+   * /etc/avahi/services). When it is writable, printers are published through
+   * it, which avoids the D-Bus publish permission some NAS firmware refuses.
+   */
+  staticServicesDir: process.env.CUPPA_STATIC_SERVICES_DIR ?? "/host-avahi-services",
   /** Set to "1" to log every command and IPP exchange. */
   debug: process.env.CUPPA_DEBUG === "1",
 } as const;

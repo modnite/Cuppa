@@ -3,6 +3,7 @@ import { ENV } from "./env.js";
 import { log } from "./logger.js";
 import { mdnsAdvertiser, type AdvertisedService } from "./mdns-internal.js";
 import { primaryIPv4 } from "./network.js";
+import { serviceDirUsable, syncServiceDir } from "./static-services.js";
 import type { CuppaSettings, PrinterView } from "./types.js";
 
 /**
@@ -121,6 +122,43 @@ let lastServices: AdvertisedService[] = [];
 let lastPrinters: PrinterView[] = [];
 let lastSettings: CuppaSettings | null = null;
 let lastSignature = "";
+/** True while printers are published as static files in the host's Avahi. */
+let staticActive = false;
+let staticError = "";
+let staticSummary = "";
+
+/** Publishes through the host's Avahi by writing static service files. */
+function publishStatic(services: AdvertisedService[], signature: string): void {
+  // The host's daemon now answers for the printers, so none of ours may run.
+  mdnsAdvertiser.stop();
+  for (const entry of hostPublishers.values()) entry.child.kill("SIGTERM");
+  hostPublishers.clear();
+  publisherErrors.clear();
+  usingInternal = false;
+
+  const result = syncServiceDir(ENV.staticServicesDir, services);
+  staticActive = true;
+  staticError = "";
+  staticSummary = `${services.length} file(s) in ${ENV.staticServicesDir}`;
+  if (result.written.length > 0 || result.removed.length > 0) {
+    log.info(
+      `Bonjour/AirPrint advertisement updated via host Avahi service files ` +
+        `(${result.written.length} written, ${result.removed.length} removed)`
+    );
+  }
+  lastSignature = signature;
+}
+
+/** Removes every file Cuppa wrote, so stopping Cuppa also stops the advertisements. */
+function clearStaticFiles(): void {
+  if (!staticActive) return;
+  try {
+    syncServiceDir(ENV.staticServicesDir, []);
+  } catch (error) {
+    log.warn(`Could not remove Avahi service files: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  staticActive = false;
+}
 
 function publishArgs(service: AdvertisedService): string[] {
   const args: string[] = [];
@@ -231,6 +269,21 @@ export function syncAdvertisements(printers: PrinterView[], settings: CuppaSetti
   lastServices = services;
   const signature = JSON.stringify(services);
 
+  // Preferred on a host with Avahi: static service files, which the host's own
+  // daemon publishes. Used only when the directory is mounted and writable.
+  if (ENV.avahiMode === "host" && ENV.mdnsMode !== "internal" && serviceDirUsable(ENV.staticServicesDir)) {
+    try {
+      publishStatic(services, signature);
+      return;
+    } catch (error) {
+      staticError = error instanceof Error ? error.message : String(error);
+      staticActive = false;
+      log.warn(`Static Avahi service files failed (${staticError}); trying D-Bus publishing`);
+    }
+  } else {
+    staticActive = false;
+  }
+
   const forceInternal = ENV.avahiMode !== "host" || ENV.mdnsMode === "internal";
   if (forceInternal || usingInternal) {
     if (signature === lastSignature && mdnsAdvertiser.isRunning) return;
@@ -249,8 +302,12 @@ export function syncAdvertisements(printers: PrinterView[], settings: CuppaSetti
 /** Human-readable advertiser state for the diagnostics page. */
 export function advertisementStatus(): string {
   const lines: string[] = [];
-  if (usingInternal || ENV.avahiMode !== "host" || ENV.mdnsMode === "internal") {
+  if (staticActive) {
+    lines.push(`mode: host Avahi, static service files (${staticSummary})`);
+    lines.push("  The host's Avahi publishes these files; Cuppa's own responder is off.");
+  } else if (usingInternal || ENV.avahiMode !== "host" || ENV.mdnsMode === "internal") {
     lines.push(`mode: built-in responder`);
+    if (staticError) lines.push(`  static service files FAILED: ${staticError}`);
     // Why we are not using the host's Avahi is the whole question when a
     // printer is not discoverable, so it is shown even in this mode.
     for (const [key, error] of publisherErrors) {
@@ -287,6 +344,7 @@ export function stopAdvertisements(): void {
     clearTimeout(hostRetryTimer);
     hostRetryTimer = null;
   }
+  clearStaticFiles();
   for (const entry of hostPublishers.values()) entry.child.kill("SIGTERM");
   hostPublishers.clear();
   mdnsAdvertiser.stop();
